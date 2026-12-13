@@ -397,3 +397,125 @@ func movingTests() {
     }
 }
 movingTests()
+
+func testMeetingMix() {
+    var mixer = VoiceMixer()
+    func feed(_ voice:[Float]) { voice.withUnsafeBufferPointer { mixer.push($0) } }
+    func render(_ n:Int) -> [Float] {
+        var out = [Float](repeating:.nan,count:n*2)
+        out.withUnsafeMutableBufferPointer { mixer.render($0) }
+        for i in stride(from:0,to:out.count,by:2) {
+            precondition(out[i] == out[i+1] && abs(out[i]) <= 1)
+        }
+        return stride(from:0,to:out.count,by:2).map { out[$0] }
+    }
+    mixer.gain = 0.5
+    feed([0.25,0.25,-0.25,0.99,-0.99])
+    mixer.trigger([0.5,-0.5,0.25,0.7,-0.7])
+    precondition(render(5) == [0.5,0,-0.125,1,-1])
+    mixer.trigger([0.5,0.375,0.75])
+    precondition(render(1) == [0.25])
+    mixer.trigger([-0.25,0.5])
+    precondition(render(3) == [-0.125,0.25,0])
+    mixer.gain = 0
+    mixer.trigger([1,1,1,1])
+    feed([0.25,-0.125,.nan])
+    precondition(render(4) == [0.25,-0.125,0,0])
+    feed(Array(repeating:0.125,count:8820))
+    precondition(mixer.count == 4410)
+    feed([0.5])
+    precondition(render(4410).last == 0.5)
+    precondition(render(8) == Array(repeating:Float(0),count:8))
+    var clip = [Float](repeating:0.1,count:44100)
+    clip[0] = 0.2
+    var out = [Float](repeating:0,count:882)
+    mixer.gain = 1
+    let voice = [Float](repeating:0.25,count:441)
+    for i in 0..<60000 {
+        if i%50 == 0 { mixer.trigger(clip) }
+        feed(voice)
+        out.withUnsafeMutableBufferPointer { mixer.render($0) }
+        precondition(abs(out[0]-(i%50 == 0 ? 0.45 : 0.35)) < 0.0001 && mixer.count == 0)
+        precondition(out[0] == out[1] && out[881] == 0.35)
+    }
+    var check = LoopbackCheck()
+    check.sent = (0..<500).map { Float(($0*317)%29)/30 }
+    check.received = [Float](repeating:0,count:500)
+    precondition(!check.match(60,170))
+    check.received = Array(repeating:0,count:9)+check.sent
+    precondition(check.match(60,170) && check.match(210,420))
+    let cable = SoundDevice(id:"test",name:"BlackHole 2ch",transport:kAudioDeviceTransportTypeVirtual,input:true,output:true)
+    precondition(cable.isCable && !cable.isMic)
+    print("PASS: mix, gain, clipping, restart, silence, FIFO limits, 60000 simulated blocks, 1200 triggers, correlation and feedback guard")
+}
+testMeetingMix()
+
+#if TESTING
+import QuartzCore
+private final class MockOBS: FrameOutput {
+    var sent = 0
+    var stalled = false
+    func send(_ image: CVPixelBuffer, at time: CMTime) throws -> Bool {
+        if stalled { throw OutputError.stalled }
+        sent += 1
+        return true
+    }
+}
+
+func testAutoSetup() {
+    let camera = Capture()
+    let frames = FramePool(shared: false)
+    let input = frames.next()!
+    precondition(TestCard.paint(input, id: 1))
+    let sink = MockOBS()
+    var attempts = 0
+    camera.simulateStart {
+        attempts += 1
+        if attempts == 1 { throw OutputError.missing(.obs) }
+        return sink
+    }
+    func frame(_ t: Double) { camera.simulateFrame(input, at: t) }
+    frame(CACurrentMediaTime())
+    camera.calibrate()
+    let t = CACurrentMediaTime()
+    frame(t+3)
+    precondition(!camera.testState.ready && !camera.testState.gestures && attempts == 0 && sink.sent == 0)
+    frame(t+6)
+    precondition(camera.testState.ready && camera.testState.gestures && attempts == 1)
+    precondition(camera.testState.outputIssue != nil && camera.testState.destination == .preview)
+    frame(t+10)
+    precondition(attempts == 1 && sink.sent == 0)
+    frame(t+11.1)
+    precondition(camera.testState.destination == .obs && attempts == 2 && sink.sent == 1)
+    precondition(camera.testState.outputIssue == nil)
+    sink.stalled = true
+    frame(t+12)
+    precondition(camera.testState.destination == .preview && camera.testState.gestures)
+    sink.stalled = false
+    frame(t+16)
+    precondition(attempts == 2 && sink.sent == 1)
+    frame(t+17.1)
+    precondition(attempts == 3 && sink.sent == 2)
+    camera.setGestures(false)
+    camera.changeMode(.teleport)
+    precondition(!camera.testState.gestures)
+    camera.calibrate()
+    let next = CACurrentMediaTime()
+    frame(next+2)
+    precondition(camera.testState.destination == .preview && sink.sent == 2)
+    frame(next+6)
+    precondition(!camera.testState.gestures && attempts == 4 && sink.sent == 3)
+    camera.setGestures(true)
+    camera.toggleVisibility()
+    precondition(camera.testState.hidden && camera.testState.gestures)
+    camera.stop()
+    precondition(!camera.testState.running && !camera.testState.gestures && camera.testState.destination == .preview)
+    camera.simulateStart { sink }
+    camera.calibrate()
+    frame(CACurrentMediaTime()+6)
+    precondition(camera.testState.gestures && sink.sent == 4 && !camera.testState.hidden)
+    camera.stop()
+    print("PASS: automatic gestures, OBS startup after countdown, retry, stalled sink, recalibration, keyboard toggle and restart")
+}
+testAutoSetup()
+#endif

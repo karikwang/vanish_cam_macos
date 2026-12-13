@@ -1,15 +1,16 @@
 import SwiftUI
 import AVFoundation
+import CoreAudio
 
 @main
 struct VanishCam: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     var body: some Scene {
-        Window("VanishCam · 2.5", id: "camera") {
+        Window("VanishCam · 2.7", id: "camera") {
             CameraWindow()
         }
-        .defaultSize(width: 680,height: 650)
+        .defaultSize(width: 680,height: 586)
         .commands { CommandGroup(replacing: .newItem) {} }
     }
 }
@@ -35,8 +36,88 @@ final class CameraModel: ObservableObject {
     @Published var checking = false
     @Published var checkResult: String?
 
+
+    @Published var microphones = [SoundDevice]()
+    @Published var micID = ""
+    @Published var hasCable = false
+    @Published var mixWanted = true
+    var mixAvailable: Bool { hasCable && !micID.isEmpty }
+
+    func setMix(_ enabled: Bool) {
+        mixWanted = enabled
+        audioNote = nil
+        guard state.running else { return }
+        if enabled { startAudio(test: false) }
+        else { stopAudio("混音已关闭。请在会议中切回原麦克风。") }
+    }
+
+    @Published var audioBusy = false
+    @Published var audioTest = false
+    @Published var audioLive = false
+    @Published var audioNote: String?
+    @Published var effectGain: Float = 0.8 {
+        didSet { if audioLive { mix?.volume(effectGain) } }
+    }
+    private var mix: MeetingAudio?
+
+    func refreshAudio() {
+        guard !audioBusy else { return }
+        let devices = SoundDevice.list()
+        hasCable = devices.contains(where: { $0.isCable })
+        microphones = devices.filter { $0.isMic }
+        if !microphones.contains(where: { $0.id == micID }) {
+            micID = microphones.first(where:{ $0.transport == kAudioDeviceTransportTypeBuiltIn })?.id
+                ?? microphones.first?.id ?? ""
+        }
+        audioNote = nil
+    }
+
+    func startAudio(test: Bool) {
+        guard active, !audioBusy, hasCable, !micID.isEmpty,
+              test ? (!state.running && !waiting && !checking) : state.running else { return }
+        checkResult = nil
+        let channel = MeetingAudio()
+        let source = micID
+        let micName = microphones.first(where: { $0.id == source })?.name ?? "麦克风"
+        mix = channel
+        audioTest = test
+        audioBusy = true
+        audioNote = "正在请求麦克风权限…"
+        AVCaptureDevice.requestAccess(for:.audio) { [weak self, weak channel] allowed in
+            DispatchQueue.main.async {
+                guard let self, let channel, self.mix === channel, self.active else { return }
+                guard allowed else {
+                    if !test { self.mixWanted = false }
+                    self.stopAudio("请在「系统设置 → 隐私与安全性 → 麦克风」中允许 VanishCam 访问。")
+                    return
+                }
+                self.audioNote = "正在连接 BlackHole 2ch…"
+                channel.start(micID:source, test:test, gain:self.effectGain, ready:{ [weak self, weak channel] in
+                    guard let self, let channel, self.mix === channel else { return }
+                    self.audioLive = !test
+                    self.audioNote = test ? "请说一句话。两段音效正送入 BlackHole，5 秒后自动停止。" :
+                        micName + " → BlackHole 2ch · 请在会议中选择 BlackHole 2ch 作为麦克风。"
+                }, ended:{ [weak self, weak channel] message in
+                    guard let self, let channel, self.mix === channel else { return }
+                    if !test { self.mixWanted = false }
+                    self.stopAudio(message)
+                })
+            }
+        }
+    }
+
+    func stopAudio(_ note: String? = nil) {
+        mix?.stop()
+        mix = nil
+        audioBusy = false
+        audioLive = false
+        audioTest = false
+        audioNote = note
+    }
+
     func checkOutput(cardOnly: Bool) {
-        guard !checking, !waiting, !state.running else { return }
+        guard !audioTest, !checking, !waiting, !state.running else { return }
+        audioNote = nil
         guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.obsproject.obs-studio").isEmpty else {
             checkResult = "请先退出 OBS 主程序，再测试扩展能否独立工作。"
             return
@@ -65,7 +146,7 @@ final class CameraModel: ObservableObject {
         }
     }
     func stopCheck() { check.stop() }
-    @Published var globalKeys = false
+    @Published var localSound = true
     @Published var keyError = false
     private var sounds: [Effect: AVAudioPlayer] = [:]
     private var toast: NSPanel?
@@ -105,16 +186,15 @@ final class CameraModel: ObservableObject {
     func setGlobals(_ on: Bool) {
         keyError = false
         if on {
-            globalKeys = shortcuts.enable()
-            keyError = !globalKeys
-        } else { shortcuts.disable(); globalKeys = false }
+            keyError = !shortcuts.enable()
+        } else { shortcuts.disable() }
     }
 
     func cycle() {
-        guard !waiting, cameras.count > 1, let i = cameras.firstIndex(where: { $0.uniqueID == selection }) else { return }
+        guard !waiting, !checking, !audioTest, cameras.count > 1, let i = cameras.firstIndex(where: { $0.uniqueID == selection }) else { return }
         let id = cameras[(i+1) % cameras.count].uniqueID
         if state.running {
-            notify("已切换摄像头，请重新采集背景并选择输出")
+            notify("已切换摄像头，请重新采集背景")
             switchCamera(id)
         } else { selection = id }
     }
@@ -126,13 +206,22 @@ final class CameraModel: ObservableObject {
     init() {
         check.showPreview = { [weak engine] frame,time in try engine?.enqueuePreview(frame,at:time) }
         engine.didChange = { [weak self] status in
-            guard let self else { return }
+            guard let self, self.active else { return }
+            let runningChanged = self.state.running != status.running
+            if runningChanged { self.setGlobals(status.running) }
             if status.gestures != self.state.gestures {
                 self.notify(status.gestures ? "手势已开启 · " + status.mode.gesture : "手势已关闭")
             } else if status.hidden != self.state.hidden && status.ready {
                 self.notify(status.hidden ? "正在隐身" : "正在现身")
             }
+            if self.state.running && !status.running && self.audioBusy {
+                self.stopAudio("摄像头已关闭，混音已停止。请在会议中切回原麦克风。")
+            }
             self.state = status
+            if runningChanged && status.running && self.mixWanted {
+                if self.mixAvailable { self.startAudio(test: false) }
+                else { self.audioNote = "会议混音未启动，请检查麦克风和 BlackHole 2ch。" }
+            }
         }
         shortcuts.action = { [weak self] key in
             guard let self, self.state.running else { return }
@@ -150,6 +239,8 @@ final class CameraModel: ObservableObject {
             guard mode == .smoke || mode == .teleport else { return }
             DispatchQueue.main.async {
                 guard let self else { return }
+                if self.audioLive { self.mix?.play(mode) }
+                guard self.localSound else { return }
                 let player = self.sounds[mode]
                 player?.currentTime = 0
                 if player?.play() != true {
@@ -157,6 +248,7 @@ final class CameraModel: ObservableObject {
                 }
             }
         }
+        refreshAudio()
         discovery.observe { [weak self] in self?.refresh() }
         refresh()
     }
@@ -179,7 +271,8 @@ final class CameraModel: ObservableObject {
     }
 
     func start() {
-        guard !waiting, !checking else { return }
+        guard !audioTest, !waiting, !checking else { return }
+        refreshAudio()
         let requestedID = selection
         checkResult = nil
         waiting = true
@@ -211,13 +304,10 @@ final class CameraModel: ObservableObject {
     func close() {
         setGlobals(false)
         active = false
+        stopAudio()
         discovery.invalidate()
         check.stop()
         stop()
-    }
-
-    func route(_ destination: Destination) {
-        engine.queue.async { self.engine.select(destination) }
     }
 
     func calibrate() {
@@ -252,16 +342,49 @@ struct CameraWindow: View {
     #endif
 
     private var state: CameraState { model.state }
-    private var destinations: [Destination] {
-        #if PREVIEW_BUILD
-        return [.preview, .obs]
-        #else
-        return Destination.allCases
-        #endif
+    private var mixHint: String {
+        guard model.hasCable else { return "会议混音需要 BlackHole 2ch，安装后在「更多」中刷新设备。" }
+        guard let mic = model.microphones.first(where: { $0.id == model.micID }) else { return "未发现麦克风。" }
+        return "将「" + mic.name + "」和音效送入 BlackHole 2ch。可在「更多」中选择麦克风。"
+    }
+
+    private var canCheck: Bool {
+        !state.running && !model.checking && !model.waiting && !model.audioBusy
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Picker("麦克风", selection: $model.micID) {
+                if model.microphones.isEmpty { Text("未发现麦克风").tag("") }
+                ForEach(model.microphones) { mic in Text(mic.name).tag(mic.id) }
+            }.pickerStyle(.menu).disabled(model.audioBusy)
+            Toggle("本机播放音效", isOn: $model.localSound)
+            Button("刷新设备") {
+                model.refresh()
+                model.refreshAudio()
+            }.disabled(model.waiting || model.checking || model.audioBusy)
+            Divider()
+            Button("检测 OBS 输出 · 5 秒") { model.checkOutput(cardOnly: false) }
+                .disabled(!canCheck)
+            Button("发送 OBS 测试图 · 90 秒") { model.checkOutput(cardOnly: true) }
+                .disabled(!canCheck)
+            Button("检测混音 · 5 秒") { model.startAudio(test: true) }
+                .disabled(!canCheck || !model.hasCable || model.micID.isEmpty)
+                .help("会前使用。向 BlackHole 2ch 发送麦克风和两段音效，读回电平，不保存录音。")
+            #if !PREVIEW_BUILD
+            Divider()
+            Button("启用扩展") { installer.request(activate: true) }.disabled(installer.busy)
+            Button("移除扩展") { installer.request(activate: false) }.disabled(installer.busy)
+            #endif
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.title3)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel("更多").help("麦克风、本机音效和会前检测")
     }
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             HStack(spacing: 10) {
                 Picker("摄像头", selection: Binding(get: { model.selection }, set: { id in
                     if state.running { model.switchCamera(id) } else { model.selection = id }
@@ -271,42 +394,37 @@ struct CameraWindow: View {
                         Text(device.isContinuityCamera ? device.localizedName + "（连续互通）" : device.localizedName).tag(device.uniqueID)
                     }
                 }
-                .disabled(model.waiting || model.checking)
-                Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                    .help("摄像头列表会自动更新，也可以手动刷新。").disabled(model.waiting || model.checking)
-                Spacer(minLength: 20)
-                if model.checking {
+                .disabled(model.waiting || model.checking || model.audioTest)
+                Spacer(minLength: 12)
+                if model.audioTest {
+                    Button("停止检测") { model.stopAudio() }
+                } else if model.checking {
                     Button(model.waiting ? "等待授权…" : "停止检测") { model.stopCheck() }.disabled(model.waiting)
                 } else if state.running {
                     Button("关闭摄像头") { model.stop() }
                 } else {
-                    Button("检测输出") { model.checkOutput(cardOnly: false) }
-                        .disabled(model.waiting).help("向空闲的 OBS 虚拟相机发送测试图并校验 5 秒，不打开实体相机。")
                     Button(model.waiting ? "等待授权…" : "打开摄像头") { model.start() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.waiting)
+                        .buttonStyle(.borderedProminent).disabled(model.waiting)
                 }
+                moreMenu
             }
             ZStack {
                 Color.black
                 Preview(display: model.engine.preview)
                 if !state.running && (!model.checking || model.waiting) {
+                    LinearGradient(colors:[Color(white:0.14),Color(white:0.075)],
+                                   startPoint:.topLeading,endPoint:.bottomTrailing)
                     VStack(spacing: 12) {
-                        if model.checking { ProgressView().controlSize(.large) }
-                        else { Image(systemName: "video.slash").font(.system(size: 32, weight: .light)) }
-                        Text(model.checking ? "虚拟相机检测中" : (model.denied ? "请在系统设置中允许相机访问" : "摄像头已关闭"))
-                        if !model.checking && !model.denied {
-                            Button("向虚拟相机输出 90 秒测试图") { model.checkOutput(cardOnly: true) }
-                                .disabled(model.waiting).buttonStyle(.bordered)
-                                .help("先关闭正在使用虚拟相机的应用。开启后可在会前预览中核对动态彩条。")
-                        }
+                        if model.checking || model.audioTest { ProgressView().controlSize(.large) }
+                        else { Image(systemName:"video.slash").font(.system(size:34,weight:.light)) }
+                        Text(model.audioTest ? "混音检测中" : (model.checking ? "虚拟相机检测中" :
+                            (model.denied ? "请在系统设置中允许相机访问" : "摄像头已关闭")))
                         if model.denied {
                             Button("打开相机权限设置") {
                                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
                             }
                         }
-                    }
-                    .foregroundStyle(.white.opacity(0.82))
+                    }.foregroundStyle(.white.opacity(0.8))
                 }
                 if let seconds = state.countdown {
                     VStack {
@@ -322,74 +440,57 @@ struct CameraWindow: View {
             .frame(minWidth: 512,minHeight: 288)
             .clipShape(RoundedRectangle(cornerRadius: 12))
 
-            Picker("特效",selection: Binding(get: { state.mode },set: model.mode)) {
-                ForEach(Effect.allCases,id: \.self) { mode in Text(mode.rawValue).tag(mode) }
+            Picker("特效", selection: Binding(get: { state.mode }, set: model.mode)) {
+                ForEach(Effect.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
             }
-            .pickerStyle(.segmented)
-            .disabled(model.checking || state.hidden || state.countdown != nil)
+            .pickerStyle(.segmented).labelsHidden()
+            .disabled(model.checking || model.audioTest || state.hidden || state.countdown != nil)
+
             HStack(spacing: 12) {
                 Button(state.ready ? "重新采集背景" : "采集背景 · 5 秒") { model.calibrate() }
                     .disabled(!state.running || state.countdown != nil)
-                Button(state.hidden ? "现身" : "隐身") { model.toggle() }
-                    .keyboardShortcut(.space, modifiers: [])
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!state.ready)
                 Spacer()
-                Toggle("手势识别", isOn: Binding(get: { state.gestures }, set: model.gestures))
-                    .toggleStyle(.switch)
-                    .disabled(!state.ready)
-            }
-            Divider()
-            HStack {
-                Picker("画面输出", selection: Binding(get: { state.destination }, set: model.route)) {
-                    ForEach(destinations, id: \.self) { target in Text(target.rawValue).tag(target) }
+                if model.audioLive {
+                    Text("音效").foregroundStyle(.secondary)
+                    Slider(value: $model.effectGain, in: 0...1)
+                        .frame(width: 86).accessibilityLabel("会议音效音量")
                 }
-                .frame(width: 242)
-                .disabled(!state.running || state.countdown != nil)
-                Spacer()
+                Toggle("会议混音", isOn: Binding(get: {
+                    state.running ? model.audioBusy && !model.audioTest : model.mixWanted && model.mixAvailable
+                }, set: model.setMix))
+                .toggleStyle(.switch)
+                .disabled(!model.mixAvailable || model.audioTest || model.checking || model.waiting)
+                .help(mixHint)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(model.checkResult ?? state.message ?? hint)
+                        .foregroundStyle(state.message == nil ? Color.secondary : Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    if state.running {
+                        Text("预览 " + number(state.rates?.preview) + " FPS")
+                        if state.destination == .obs { Text("OBS " + number(state.rates?.sent) + " FPS") }
+                    }
+                }
+                .help(state.gestures ? "手势识别每秒 " + number(state.rates?.gesture) + " 次，⌘⇧T 开关手势，⌘⇧C 切换相机。" : "")
+                if let issue = state.outputIssue { Text("仅本机预览，每 5 秒重试 · " + issue).foregroundStyle(.orange) }
+                if model.keyError { Text("全局快捷键被占用，可在窗口内用 T 和 C。").foregroundStyle(.orange) }
+                if let note = model.audioNote { Text(note) }
                 #if !PREVIEW_BUILD
-                Button("启用扩展") { installer.request(activate: true) }.disabled(installer.busy)
-                Button("移除扩展") { model.route(.preview); installer.request(activate: false) }
-                    .disabled(installer.busy)
-                #else
-                Toggle("全局快捷键",isOn: Binding(get: { model.globalKeys }, set: model.setGlobals))
-                    .disabled(!state.running)
-                    .help("⌘⇧T 开关手势，⌘⇧C 切换相机。开启后会占用其他 App 的同名快捷键。")
-                Text("720p").foregroundStyle(.secondary)
+                if let note = installer.note { Text(note) }
                 #endif
             }
-            #if !PREVIEW_BUILD
-            if let note = installer.note { Text(note).frame(maxWidth: .infinity, alignment: .leading) }
-            #endif
-            #if !PREVIEW_BUILD
-            Toggle("全局快捷键 · ⌘⇧T 切换手势，⌘⇧C 切换摄像头",isOn: Binding(get: { model.globalKeys },set: model.setGlobals))
-            #endif
-            if state.running {
-                HStack(spacing: 18) {
-                    Text("预览 " + number(state.rates?.preview) + " FPS")
-                    if state.gestures { Text("手势 " + number(state.rates?.gesture) + " 次/秒") }
-                    if state.destination != .preview { Text("输出 " + number(state.rates?.sent) + " FPS") }
-                    Spacer()
-                }.font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                 .help("每 2 秒更新。预览统计送入显示层的帧，输出统计虚拟相机队列接收的帧，手势统计已完成的识别次数。")
-            }
-            Text(model.checkResult ?? state.message ?? hint)
-                .font(.callout)
-                .foregroundStyle(state.message == nil ? Color.secondary : Color.orange)
-                .frame(maxWidth: .infinity, minHeight: 32, alignment: .topLeading)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
-        .frame(minWidth: 610,idealWidth: 680,maxWidth: .infinity,minHeight: 580,maxHeight: .infinity)
+        .frame(minWidth: 570, idealWidth: 680, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity)
         .onDisappear { model.close() }
-        .onChange(of: state.running) { running in
-            if !running { DispatchQueue.main.asyncAfter(deadline: .now()+1.5) {
-                if !model.state.running { model.setGlobals(false) }
-            } }
-        }
         .background {
             Group {
+                Button("切换可见性") { model.toggle() }.keyboardShortcut(.space,modifiers: []).disabled(!state.ready)
                 Button("手势") { model.gestures(!state.gestures) }.keyboardShortcut("t",modifiers: []).disabled(!state.ready)
                 Button("换相机") { model.cycle() }.keyboardShortcut("c",modifiers: [])
                 Button("采集") { model.calibrate() }.keyboardShortcut("w",modifiers: []).disabled(!state.running)
@@ -406,15 +507,17 @@ struct CameraWindow: View {
     }
 
     private var hint: String {
-        if model.keyError { return "全局快捷键被占用，可用窗口内的 T 和 C。" }
         if model.denied { return "允许相机访问后，再点击「打开摄像头」。" }
         if !state.running {
-            if model.cameras.isEmpty { return "正在等待摄像头。连接设备后列表会自动更新。也可以点击「打开摄像头」请求权限。" }
-            return "点击「打开摄像头」开始本地预览。首次使用时，请允许相机访问。"
+            if model.cameras.isEmpty { return "正在等待摄像头，连接后列表会自动更新。" }
+            return model.mixWanted && model.mixAvailable ?
+                "打开摄像头时同时开启麦克风，采集背景后自动连接 OBS。" :
+                "打开摄像头，采集空背景后自动连接 OBS。"
         }
-        if !state.ready { return "固定机位，点击「采集背景」后离开画面，倒计时结束再回来。重新采集会切回本机预览。" }
-        let target = state.destination == .preview ? "" : "会议中选择 " + state.destination.rawValue + "。"
-        let keys = model.globalKeys ? "⌘⇧T 切换手势，⌘⇧C 换相机。" : "空格切换隐身和现身。"
-        return target + (state.gestures ? state.mode.gesture + "，放下手再做一次即可切换。" : "开启手势后可用" + state.mode.gesture + "触发。") + keys
+        if let seconds = state.countdown { return "请离开画面，\(seconds) 秒后采集背景。" }
+        if !state.ready { return "固定机位，点击「采集背景」后离开画面 5 秒。" }
+        let action = state.hidden ? "现身" : "隐身"
+        if !state.gestures { return "手势已暂停，按 T 恢复。按空格\(action)。" }
+        return "\(state.mode.gesture)或按空格\(action)。"
     }
 }

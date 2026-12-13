@@ -9,9 +9,9 @@
     <key>CFBundleExecutable</key>
     <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.5.0</string>
+    <string>2.7.0</string>
     <key>CFBundleVersion</key>
-    <string>6</string>
+    <string>8</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>CFBundlePackageType</key>
@@ -20,6 +20,8 @@
     <string>AppIcon</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>会议混音默认随摄像头开启，将所选麦克风和音效送到 BlackHole 2ch。可在主界面关闭。混音检测也会使用麦克风，不保存录音。</string>
     <key>NSCameraUsageDescription</key>
     <string>VanishCam 需要相机权限来预览画面、识别手势和生成虚拟摄像头视频。</string>
     <key>NSCameraUseContinuityCameraDeviceType</key>

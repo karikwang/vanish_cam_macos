@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 
-// Register just the two explicitly enabled combinations. Never observe system keystrokes.
+// Register the two combinations only while the camera is running. Never observe system keystrokes.
 final class Shortcuts {
     private var handler: EventHandlerRef?
     private var keys: [EventHotKeyRef] = []

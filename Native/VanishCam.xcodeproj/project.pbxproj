@@ -6,6 +6,8 @@
 	};
 	objectVersion = 56;
 	objects = {
+        00000000000000000000004E = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "App/MeetingAudio.swift"; sourceTree = "<group>"; };
+        00000000000000000000004F = { isa = PBXBuildFile; fileRef = 00000000000000000000004E; };
         00000000000000000000004C = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "App/CameraDiscovery.swift"; sourceTree = "<group>"; };
         00000000000000000000004D = { isa = PBXBuildFile; fileRef = 00000000000000000000004C; };
         00000000000000000000004A = { isa = PBXFileReference; lastKnownFileType = "file"; path = "Resources/teleport.bin"; sourceTree = "<group>"; };
@@ -119,6 +121,7 @@
 				00000000000000000000000F,
 				000000000000000000000010,
 				00000000000000000000003C,
+                00000000000000000000004E,
                 00000000000000000000004C,
                 000000000000000000000044,
                 00000000000000000000003E,
@@ -244,6 +247,7 @@
 				00000000000000000000001D,
 				00000000000000000000001E,
 				00000000000000000000003D,
+                00000000000000000000004F,
                 00000000000000000000004D,
                 000000000000000000000045,
                 00000000000000000000003F,

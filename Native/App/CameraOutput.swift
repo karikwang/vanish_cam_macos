@@ -117,13 +117,13 @@ enum OutputError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missing(.obs):
-            return "未找到 OBS 扩展。请在 OBS 里启动一次虚拟摄像机，按系统提示允许，然后停止并退出 OBS，再重试。"
+            return "未找到 OBS 扩展。请在 OBS 里启动一次虚拟摄像机，按系统提示允许，然后停止并退出 OBS。"
         case .missing:
             return "未找到 VanishCam Camera，请先启用摄像头扩展。"
         case .failed(let code):
-            return "无法启动虚拟摄像头（\(code)）。请退出正在推送画面的程序后重试。"
+            return "无法启动虚拟摄像头（\(code)）。请退出正在推送画面的程序。"
         case .stalled:
-            return "虚拟摄像头未接收画面，已暂停输出。请重新选择输出设备。"
+            return "虚拟摄像头未接收画面，已暂停输出。"
         }
     }
 }

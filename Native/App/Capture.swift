@@ -11,7 +11,13 @@ struct CameraState {
     var hidden = false
     var gestures = false
     var message: String?
+    var outputIssue: String?
 }
+
+protocol FrameOutput: AnyObject {
+    func send(_ image: CVPixelBuffer, at time: CMTime) throws -> Bool
+}
+extension CameraOutput: FrameOutput {}
 
 final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let queue = DispatchQueue(label: "wang.karik.vanish.video", qos: .userInitiated)
@@ -25,8 +31,15 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     }
     private var session: AVCaptureSession?
     private var source: AVCaptureVideoDataOutput?
-    private var output: CameraOutput?
+    private var output: FrameOutput?
+    private var nextOutputAttempt = 0.0
+    private var gesturesWanted = true
+    private var openOBS: () throws -> FrameOutput = { try CameraOutput(destination: .obs) }
+    #if TESTING
+    private let pool = FramePool(shared: false)
+    #else
     private let pool = FramePool()
+    #endif
     private var background: CVPixelBuffer?
     private var captureAt: Double?
     private var fade = Fade()
@@ -106,6 +119,8 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         source?.setSampleBufferDelegate(nil, queue: nil)
         source = nil
         output = nil
+        nextOutputAttempt = 0
+        gesturesWanted = true
         session?.stopRunning()
         session = nil
         captureAt = nil
@@ -132,28 +147,39 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         landed = nil
         teleportFrame = nil
         prepareEffect = false
-        setGestures(state.gestures)
+        updateDetector()
     }
 
-    func select(_ destination: Destination) {
-        guard state.running else { return }
-        guard captureAt == nil || destination == .preview else { return }
-        resetMeter()
-        output = nil
-        state.destination = .preview
-        state.message = nil
-        guard destination != .preview else { return }
+    // The first frame eligible for OBS is the completed background shot.
+    // Retry on the capture queue, with no delayed work surviving camera changes.
+    private func connectOBSIfNeeded(at now: Double) {
+        guard state.running, state.ready, captureAt == nil, output == nil, now >= nextOutputAttempt else { return }
         do {
-            output = try CameraOutput(destination: destination)
-            state.destination = destination
-        } catch { state.message = error.localizedDescription }
+            output = try openOBS()
+            state.destination = .obs
+            state.outputIssue = nil
+            resetMeter()
+        } catch {
+            outputFailed(error, at: now)
+        }
+    }
+
+    private func outputFailed(_ error: Error, at now: Double) {
+        output = nil
+        nextOutputAttempt = now + 5
+        if state.destination != .preview { state.destination = .preview }
+        if state.outputIssue != error.localizedDescription { state.outputIssue = error.localizedDescription }
     }
 
     func calibrate() {
         guard state.running else { return }
         guard captureAt == nil else { return }
-        select(.preview)
-        setGestures(false)
+        output = nil
+        nextOutputAttempt = 0
+        state.destination = .preview
+        state.outputIssue = nil
+        state.ready = false
+        updateDetector()
         background = nil
         fade = Fade()
         state.hidden = false
@@ -163,15 +189,21 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         prepareEffect = false
         state.message = nil
         state.countdown = 5
-        state.ready = false
         captureAt = CACurrentMediaTime() + 5
     }
 
     func setGestures(_ enabled: Bool) {
+        guard state.ready else { return }
+        gesturesWanted = enabled
+        state.message = nil
+        updateDetector()
+    }
+
+    private func updateDetector() {
         generation += 1
         resetMeter()
         trigger = Trigger(hold: state.mode == .teleport ? 1 : 0.32)
-        handDetector = enabled && state.ready ? HandDetector(mode: state.mode) : nil
+        handDetector = gesturesWanted && state.ready ? HandDetector(mode: state.mode) : nil
         state.gestures = handDetector != nil
     }
 
@@ -202,6 +234,21 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         }
     }
 
+    #if TESTING
+    // Drive the real calibration path without using a camera or a CMIO stream.
+    func simulateStart(open: @escaping () throws -> FrameOutput) {
+        openOBS = open
+        state.running = true
+    }
+    var testState: CameraState { state }
+    func simulateFrame(_ frame: CVPixelBuffer, at time: Double) {
+        lastCheck = time
+        if let image = process(frame, now: time) {
+            sendToOBS(image, timestamp: CMTime(seconds: time, preferredTimescale: 600), now: time)
+        }
+    }
+    #endif
+
     private func process(_ frame: CVPixelBuffer, now: Double) -> CVPixelBuffer? {
         if let deadline = captureAt {
             let remaining = max(0, Int(ceil(deadline - now)))
@@ -215,8 +262,10 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 fade = Fade()
                 state.ready = true
                 state.hidden = false
+                updateDetector()
             }
         }
+        connectOBSIfNeeded(at: now)
         detect(frame, now: now)
         let startingTeleport = prepareEffect && state.mode == .teleport
         if prepareEffect, let background {
@@ -276,19 +325,25 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         nextFrame = max(nextFrame, now - 0.01) + Video.duration.seconds
         guard let image = process(frame, now: now) else { return }
         lastFrame = now
+        let timestamp = CMClockGetTime(CMClockGetHostTimeClock())
         do {
-            let timestamp = CMClockGetTime(CMClockGetHostTimeClock())
             let sessionID = epoch
             try enqueuePreview(image,at:timestamp) { [weak self] in
                 guard let self else { return }
                 self.queue.async { if self.epoch == sessionID { self.meter.preview += 1 } }
             }
-            if try self.output?.send(image,at:timestamp) == true { meter.sent += 1 }
-            if let rates = meter.read(at: CACurrentMediaTime()) { state.rates = rates }
         } catch {
-            self.output = nil
-            state.destination = .preview
             state.message = error.localizedDescription
+        }
+        sendToOBS(image, timestamp: timestamp, now: now)
+        if let rates = meter.read(at: CACurrentMediaTime()) { state.rates = rates }
+    }
+
+    private func sendToOBS(_ image: CVPixelBuffer, timestamp: CMTime, now: Double) {
+        do {
+            if try output?.send(image, at: timestamp) == true { meter.sent += 1 }
+        } catch {
+            outputFailed(error, at: now)
         }
     }
     func enqueuePreview(_ image: CVPixelBuffer, at time: CMTime, completed: @escaping () -> Void = {}) throws {
