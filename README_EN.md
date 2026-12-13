@@ -1,107 +1,66 @@
-# VanishCam for macOS (Goku Instant Transmission / Naruto / Particles / Dissolve)
+# VanishCam for macOS
 
-<p align="left">
-  <strong>🌐 Language / 语言:</strong>
-  <a href="./README.md">简体中文</a> | <b>English</b>
-</p>
+[简体中文](./README.md) · English
 
+If you need to step away from a video call, you could always turn off your camera. Or you could borrow Goku’s Instant Transmission trick from *Dragon Ball*.
 
-> Real-time webcam disappearance & Dragon Ball Goku Instant Transmission (Shunkan Ido) effects for macOS and Windows — powered by MediaPipe & OpenCV, featuring system-wide global hotkeys (`Command + Shift + T`), native macOS desktop HUD alerts, and 100% clean video output.
+VanishCam takes a picture of the room while you’re out of frame. Sit back down, put your index and middle fingers together and touch them to your forehead for one second. You disappear, leaving an empty chair on screen. Lower your hand and repeat the gesture to come back.
 
-This repository is an enhanced macOS port & expansion based on [Nicovic17/vanish_webcam](https://github.com/Nicovic17/vanish_webcam). It implements the Goku Instant Transmission mode (two fingers on the forehead) and Particles mode, fixes the MediaPipe Metal crash on Apple Silicon Macs (M1/M2/M3/M4), and adds live camera switching, global hotkeys, and a pre-packaged `VanishCam.app` / `VanishCam_macOS.dmg`.
+[Download VanishCam Beta 2.5](https://github.com/karikwang/vanish_cam_macos/raw/refs/heads/main/release/VanishCam-Beta-2.5.zip) · [Swift source](./Native/)
 
-## 📥 How to Download (For Non-Coders & Beginners)
+The download is for Apple silicon Macs running macOS 13 or later. The ZIP contains the app and both sound effects. You won’t need Python. This beta is ad hoc signed and hasn’t been notarized by Apple. If macOS blocks the download, you can [build it from source](./Native/README.md).
 
-You don't need to know how to code or use Git to run this app:
+The app’s controls are in Chinese. The steps below include the labels you’ll see on screen.
 
-### Option A: Download the `.dmg` Installer directly (Recommended)
+## Getting started
 
-1. Click on **[`release/VanishCam_macOS.dmg`](./release/VanishCam_macOS.dmg)** in this repository (or download `VanishCam_macOS.dmg` from the Releases section on the right).
-2. Double-click `VanishCam_macOS.dmg` to mount it, drag `VanishCam.app` to your Desktop or `Applications` folder, and double-click to run!
+### 1. Capture the empty room
 
-### Option B: Download the Repository ZIP
+1. Unzip the download and open `VanishCam Beta 2.5.app`. Choose a camera, click **打开摄像头** (Open camera) and allow camera access when prompted.
+2. Leave the video output on **仅本机预览** (Local preview). Hold the camera steady, click **采集背景** (Capture background) and step out of view before the five-second countdown ends.
+3. Once the countdown ends, sit back down and press Space. You should see the empty chair. Press Space again to come back.
 
-1. Click the green `< > Code` button near the top-right of this GitHub page, then click `Download ZIP` at the bottom of the dropdown menu.
-2. Open your `Downloads` folder on macOS, double-click the downloaded `.zip` file to extract it, and double-click `VanishCam.app`!
-3. *(Note: On the very first launch, the app automatically configures its Python environment in the background, which takes ~1 minute. If macOS shows an "unidentified developer" prompt, simply Right-Click (or Control-Click) `VanishCam.app` -> Select "Open").*
+If you’re using an iPhone, look for **连续互通** (Continuity Camera) next to its name in the camera list. Mount the phone before capturing the background. Even a small shift can make the desk or door frame jump when you disappear.
 
-*(Developers using Git can also clone the repository directly via `git clone <repo-url>`)*
+### 2. Try a gesture
 
-## ✨ Key Features
+While you’re visible, choose an effect and turn on **手势识别** (Gesture recognition). Lower your hands after each gesture, then repeat it to come back.
 
-1. **Four Real-Time Vanish Modes**:
-   * 1 - Normal Vanish: Show a V sign to smoothly dissolve into the background with a cyan sparkle edge (3.6s).
-   * 2 - Naruto Vanish (Body Substitution): Bring both palms together to vanish in a cloud of procedural smoke while a wooden substitution log drops to the floor (`assets/vanish.MP3`).
-   * 3 - Particles: Show a V sign (peace sign) to shatter your silhouette into colored fragments that drift away in the wind (2.1s).
-   * 4 - Goku Teleport (Instant Transmission): Hold your index and middle fingers straight and together against your forehead for 1 second. Animated vertical manga speed lines streak across your silhouette with the classic teleport sound (`assets/teleport.MP3`) as you vanish. Lower your hand and repeat the gesture for 1 second to teleport back!
-2. **Global Hotkey for Gesture Recognition (`Command + Shift + T`)**:
-   * Gesture detection stays OFF by default after background capture so your webcam runs at 100% native smooth FPS with zero extra CPU load during meetings.
-   * Press `Command + Shift + T` at any time (even while Zoom, Tencent Meeting, Teams, or your browser is in fullscreen) to toggle gesture recognition ON or OFF.
-3. **Manual Camera Selector & Live Camera Hot-Swap (`Command + Shift + C` / `C`)**:
-   * Choose your webcam device directly in the startup menu before launching, or press `C` / `Command + Shift + C` at any time while running to hot-swap to the next available camera and recalibrate the background.
-4. **100% Clean Video for OBS (Independent Desktop HUD + macOS Notifications)**:
-   * Status prompts appear in an independent top-of-screen macOS floating HUD panel (`NSPanel`) and macOS Notification Center for 3 seconds — never drawn onto the webcam video frame, so meeting participants watching your OBS Virtual Camera never see any text overlays.
-5. **Ready-to-Run macOS App & DMG (`VanishCam.app` & `release/VanishCam_macOS.dmg`)**:
-   * Includes both the native `VanishCam.app` bundle and pre-packaged `release/VanishCam_macOS.dmg` disk image.
+| Effect | Gesture |
+| --- | --- |
+| 渐变隐身 · Fade | Make a V sign. |
+| 替身术 · Substitution | Press your palms together so the camera can see both hands. |
+| 粒子消散 · Particles | Make a V sign. |
+| 瞬间移动 · Instant Transmission | Touch your forehead with your index and middle fingers held together for one second. |
 
-## 🚀 Quick Start (macOS)
+That’s all you need for a local preview. To let people on a call see the effect too, follow the next step.
 
-### Option 1: Double-Click the macOS App (No Terminal Required)
+### 3. Use it on a call
 
-1. Double-click `VanishCam.app` (or open `release/VanishCam_macOS.dmg`).
-2. If macOS Gatekeeper prompts on first launch, Right-Click `VanishCam.app` -> Click "Open".
+1. Install [OBS Studio](https://obsproject.com/). If OBS Virtual Camera isn’t available yet, open OBS, start the virtual camera once and allow the extension when macOS prompts you. Stop the virtual camera and **quit OBS**, leaving the extension installed.
+2. After capturing the background in VanishCam, set **画面输出** (Video output) to `OBS Virtual Camera`. You can skip window capture in OBS.
+3. Choose `OBS Virtual Camera` in your meeting app’s video settings as well. Try disappearing and coming back in the preview before joining a call.
 
-### Option 2: Run from Terminal
+If the meeting app still has your built-in camera or iPhone selected, other people will see the unprocessed feed. The two sound effects play on your Mac. The virtual camera carries video only.
 
-```zsh
-# 1. Create and activate a Python virtual environment (Python 3.10 or 3.11 recommended)
-python3 -m venv .venv
-source .venv/bin/activate
+## Keyboard shortcuts
 
-# 2. Install dependencies (automatically pins a stable MediaPipe build on macOS Apple Silicon)
-pip install -r requirements.txt
+With VanishCam in front, press Space to toggle visibility, or use `V` to disappear and `R` to return. Press `T` for gesture recognition, `C` to switch cameras, `W` to capture a new background, `F` for full screen and `Q` to quit.
 
-# 3. Start Goku Instant Transmission mode directly
-python3 vanish_cam.py --mode goku --no-virtual-camera
+To keep your meeting window in front, enable **全局快捷键** (Global shortcuts). Use `⌘ ⇧ T` to toggle gesture recognition and `⌘ ⇧ C` to switch cameras.
 
-# Or open the interactive 1-4 mode & camera selection menu
-./vanish --no-virtual-camera
-```
+## Troubleshooting
 
-## 🎮 Workflow & Controls
+| What you see | What to try |
+| --- | --- |
+| You’re still in the picture after disappearing | Press `W` and stay out of frame until the countdown ends. You might have been in the background shot. |
+| A bright outline or double image | Beta 2.5 blends whole frames to reduce the outline. Capture a new background if the camera moved or the lighting changed. |
+| Your iPhone is missing | The camera list updates automatically. Check [Apple’s Continuity Camera requirements](https://support.apple.com/en-us/102546) or try a USB cable. |
+| The video stopped after switching cameras | Switching cameras or taking a new background shot resets the output to local preview. Capture the background, then select `OBS Virtual Camera` again. |
+| You’re unsure whether the meeting app is receiving video | Close the physical camera in VanishCam. Click **向虚拟相机输出 90 秒测试图** to send a 90-second test pattern. Look for changing bars and squares in the meeting preview. |
 
-```text
-Launch App ──► 10s countdown to capture clean background (step out of frame)
-           ──► Full-FPS standby (gesture detection OFF, zero frame drop)
-           ──► Press Command + Shift + T (turns gesture detection ON with 3s desktop banner)
-           ──► Hold 2 fingers on forehead for 1s ──► Instant Transmission vanish!
-           ──► Hold 2 fingers on forehead for 1s again ──► Teleport back in!
-           ──► Press Command + Shift + T again (turns gesture detection OFF, full FPS)
-```
+## Source and earlier versions
 
-| Shortcut                                                  | Action                                                       |
-| :-------------------------------------------------------- | :----------------------------------------------------------- |
-| `Command + Shift + T` *(Global)* or `T` *(In Window)*     | Toggle gesture recognition ON / OFF (works in the background across all apps) |
-| `Command + Shift + C` *(Global)* or `C` *(Menu / Window)* | Switch webcam device (selectable in the start menu or hot-swappable live) |
-| `SPACE` / `W`                                             | Recapture background (starts a new 10-second countdown)      |
-| `F`                                                       | Toggle fullscreen preview                                    |
-| `V` / `R`                                                 | Manually trigger vanish / reappear (disabled in Goku mode — gesture only) |
-| `Q` / `ESC`                                               | Quit and release camera resources                            |
+The [Native directory](./Native/) contains the Swift source, tests and build instructions for Beta 2.5. The `VanishCam.app` at the repository root and the [DMG](./release/VanishCam_macOS.dmg) still contain the Python version. See the [original instructions](https://github.com/karikwang/vanish_cam_macos/blob/376d71ede953301c8c47e007514d548d60789f28/README_EN.md) if you use that version.
 
-## 🎥 Using in Online Meetings & Browsers (OBS Virtual Camera)
-
-1. Open [OBS Studio](https://obsproject.com/), click `+` under Sources, and select macOS Screen Capture (or Window Capture).
-2. Set Method to Window Capture and select `[python3] Webcam - Preview` (uncheck "Show Cursor").
-3. Click Start Virtual Camera in the bottom-right corner of OBS.
-4. Select `OBS Virtual Camera` as your camera in Zoom, Microsoft Teams, Google Meet, Tencent Meeting, or your web browser.
-
-## 🙏 Acknowledgements & License
-
-* Upstream Attribution: Original concept and base implementation by Nico Auriemma ([Nicovic17/vanish_webcam](https://github.com/Nicovic17/vanish_webcam)). Huge thanks to the original author for the creative idea!
-* **Contributions in this Fork**:
-  * Implemented from scratch the open-source Goku Instant Transmission mode (`goku_effect.py`) and Particles mode (`particles_effect.py`).
-  * Added macOS system-wide global hotkeys (`Command + Shift + T` / `Command + Shift + C`), interactive camera selection & live hot-swapping, and native macOS floating HUD (`NSPanel`) + Notification Center alerts.
-  * Resolved the Apple Silicon MediaPipe Metal crash and packaged `VanishCam.app` and `VanishCam_macOS.dmg` for macOS.
-* **License & Disclaimer**:
-  * All new code and macOS enhancements added in this repository are released under the [MIT License](./LICENSE) for personal, educational, and non-commercial use.
-  * Original base files remain subject to [Nicovic17/vanish_webcam](https://github.com/Nicovic17/vanish_webcam). Audio clips and anime-inspired visual concepts (*Dragon Ball*, *Naruto*) belong to their respective copyright holders.
+The original idea and implementation came from Nico Auriemma’s [vanish_webcam](https://github.com/Nicovic17/vanish_webcam). See [LICENSE](./LICENSE) for the code license. Rights to the audio clips and the anime works belong to their respective owners.
