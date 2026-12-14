@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) · English
 
-If you need to step away from a video call, you could always turn off your camera. Or you could borrow Goku’s Instant Transmission trick from *Dragon Ball*.
+If you need to step away from a video call, you could always turn off your camera. Or you could borrow Goku’s Instant Transmission trick from *Dragon Ball* 🤓
 
 VanishCam takes a picture of the room while you’re out of frame. Sit back down, put your index and middle fingers together and touch them to your forehead for one second. You disappear, leaving an empty chair on screen. Lower your hand and repeat the gesture to come back.
 
