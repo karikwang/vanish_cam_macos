@@ -1,6 +1,6 @@
-# VanishCam Beta 2.8
+# VanishCam Beta 2.9
 
-[简体中文使用说明](../README.md) · [English guide](../README_EN.md) · [Download for Apple silicon](https://github.com/karikwang/vanish_cam_macos/raw/refs/heads/main/release/VanishCam-Beta-2.8.zip)
+[简体中文使用说明](../README.md) · [English guide](../README_EN.md) · [Download for Apple silicon](https://github.com/karikwang/vanish_cam_macos/raw/refs/heads/main/release/VanishCam-Beta-2.9.zip)
 
 ## 从源码编译 / Build from source
 
@@ -12,7 +12,7 @@ Install Xcode Command Line Tools on your Mac, then run these commands from the r
 cd Native
 bash test.sh
 bash build-preview.sh
-open "build/VanishCam Beta 2.8.app"
+open "build/VanishCam Beta 2.9.app"
 ```
 
 脚本会按当前 Mac 的架构编译，在 `Native/build/` 生成临时签名的 App 和 ZIP。最低系统版本为 macOS 13。编译和日常使用都不需要 Python。
@@ -21,9 +21,9 @@ The script builds for the current Mac’s architecture and writes an ad hoc sign
 
 ## 测试 / Tests
 
-`test.sh` 用模拟手势和合成画面检查四种特效、手势触发、相机列表变化和视频缓冲区。白边测试会对比整帧过渡和叠加特效后的画面。还会模拟 OBS 连接与重试、人声连续传输、音效开关、音量调节和回读。测试不会启用实体摄像头或麦克风。要确认本机的 OBS 和 BlackHole 连接，请在摄像头关闭时打开「更多」，分别运行两项 5 秒检测。
+`test.sh` 用模拟手势和合成画面检查四种特效、手势触发、启动预览、相机列表变化和视频缓冲区。白边测试会对比整帧过渡和叠加特效后的画面。还会模拟 OBS 连接与重试、人声连续传输、音效开关、音量调节和回读。测试不会启用实体摄像头或麦克风。要确认本机的 OBS 和 BlackHole 连接，请在「更多」里点「暂停采集」，再打开同一菜单，分别运行两项 5 秒检测。
 
-`test.sh` uses synthetic frames and hand landmarks to test all four effects, gesture triggers, camera list changes and video buffers. The edge tests run with and without overlays. The suite also simulates OBS connection and retry, continuous microphone audio across 1,000 effects toggles, gain changes and audio loopback. It leaves the physical camera and microphone off. To check OBS and BlackHole on your Mac, close the camera and run both five-second checks under **更多** (More).
+`test.sh` uses synthetic frames and hand landmarks to test all four effects, gesture triggers, automatic startup, camera list changes and video buffers. The edge tests run with and without overlays. The suite also simulates OBS connection and retry, continuous microphone audio across 1,000 effects toggles, gain changes and audio loopback. It leaves the physical camera and microphone off. To check OBS and BlackHole on your Mac, pause capture and run both five-second checks under **更多** (More).
 
 ## 项目结构 / Project layout
 

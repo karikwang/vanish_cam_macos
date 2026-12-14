@@ -47,3 +47,37 @@ final class CameraDiscovery {
         return available.first ?? ""
     }
 }
+
+// One launch per window. Only an initially empty device list can trigger
+// automatic capture on arrival. Never silently switch a live or paused feed.
+enum CameraStartup: Equatable {
+    case initial, authorizing(String), awaitingDevice, denied, opening, idle
+
+    var busy: Bool {
+        switch self {
+        case .authorizing, .opening: return true
+        default: return false
+        }
+    }
+
+    mutating func begin(selection: String, manual: Bool = false, permissionRestored: Bool = false) -> Bool {
+        guard !busy, manual || self == .initial || (self == .denied && permissionRestored) else { return false }
+        self = .authorizing(selection)
+        return true
+    }
+
+    mutating func authorized(_ granted: Bool, current: String) -> Bool {
+        guard case .authorizing(let requested) = self else { return false }
+        guard granted else { self = .denied; return false }
+        guard requested.isEmpty || requested == current else { self = .idle; return false }
+        guard !current.isEmpty else { self = .awaitingDevice; return false }
+        self = .opening
+        return true
+    }
+
+    mutating func deviceArrived(_ id: String) -> Bool {
+        guard self == .awaitingDevice, !id.isEmpty else { return false }
+        self = .opening
+        return true
+    }
+}

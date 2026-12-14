@@ -545,3 +545,34 @@ func testAutoSetup() {
 }
 testAutoSetup()
 #endif
+
+func testCameraStartup() {
+    var launch = CameraStartup.initial
+    precondition(launch.begin(selection:"mac"))
+    precondition(launch.busy && !launch.begin(selection:"mac"))
+    precondition(launch.authorized(true,current:"mac") && launch == .opening)
+    precondition(!launch.deviceArrived("phone") && !launch.begin(selection:"mac",manual:true))
+    launch = .idle
+    precondition(!launch.begin(selection:"mac"))
+    precondition(!launch.deviceArrived("phone") && !launch.begin(selection:"phone",permissionRestored:true))
+    precondition(launch.begin(selection:"phone",manual:true))
+    precondition(!launch.authorized(false,current:"phone") && launch == .denied)
+    precondition(!launch.begin(selection:"phone") && !launch.deviceArrived("mac"))
+    precondition(launch.begin(selection:"phone",permissionRestored:true))
+    precondition(launch.authorized(true,current:"phone"))
+    var delayed = CameraStartup.initial
+    precondition(delayed.begin(selection:""))
+    precondition(!delayed.authorized(true,current:"") && delayed == .awaitingDevice)
+    precondition(!delayed.deviceArrived("") && delayed.deviceArrived("usb"))
+    precondition(!delayed.deviceArrived("usb"))
+    var unplugged = CameraStartup.initial
+    precondition(unplugged.begin(selection:"phone"))
+    precondition(!unplugged.authorized(true,current:"mac") && unplugged == .idle)
+    precondition(!unplugged.deviceArrived("phone"))
+    var pending = CameraStartup.initial
+    precondition(pending.begin(selection:""))
+    pending = .idle
+    precondition(!pending.authorized(true,current:"mac") && !pending.deviceArrived("mac"))
+    print("PASS: launch once, delayed discovery, pause, manual resume, permission recovery, disconnect and cancellation")
+}
+testCameraStartup()

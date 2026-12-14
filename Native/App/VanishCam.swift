@@ -7,7 +7,7 @@ struct VanishCam: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     var body: some Scene {
-        Window("VanishCam · 2.8", id: "camera") {
+        Window("VanishCam · 2.9", id: "camera") {
             CameraWindow()
         }
         .defaultSize(width: 680,height: 586)
@@ -27,7 +27,9 @@ final class CameraModel: ObservableObject {
     @Published var cameras: [AVCaptureDevice] = []
     @Published var selection = ""
     @Published var denied = false
-    @Published var waiting = false
+    @Published private(set) var startup = CameraStartup.initial
+    @Published private var checkWaiting = false
+    var waiting: Bool { startup.busy || checkWaiting }
     let engine = Capture()
     private let discovery = CameraDiscovery()
     private var active = true
@@ -77,9 +79,17 @@ final class CameraModel: ObservableObject {
         audioNote = nil
     }
 
+    func selectMicrophone(_ id: String) {
+        guard active, !audioTest, id != micID, microphones.contains(where: { $0.id == id }) else { return }
+        if audioBusy { stopAudio() }
+        micID = id
+        if state.running { startVoice() }
+    }
+
     func startAudio(test: Bool) {
         guard active, !audioBusy, mixAvailable,
               test ? (!state.running && !waiting && !checking) : state.running else { return }
+        if test && startup == .awaitingDevice { startup = .idle }
         checkResult = nil
         let channel = MeetingAudio()
         let source = micID
@@ -126,13 +136,14 @@ final class CameraModel: ObservableObject {
             checkResult = "请先退出 OBS 主程序，再测试扩展能否独立工作。"
             return
         }
+        if startup == .awaitingDevice { startup = .idle }
         checking = true
-        waiting = true
+        checkWaiting = true
         checkResult = "等待相机权限。测试只使用 OBS 虚拟相机。"
         AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
             DispatchQueue.main.async {
                 guard let self, self.active, self.checking else { return }
-                self.waiting = false
+                self.checkWaiting = false
                 self.denied = !granted
                 guard granted else {
                     self.checking = false
@@ -264,41 +275,58 @@ final class CameraModel: ObservableObject {
         cameras = devices
         guard next != previous else { return }
         selection = next
-        // Only a user action may start a different camera. Check the running
-        // ID on the capture queue so pending starts and switches are covered.
         if !previous.isEmpty {
             engine.queue.async { [engine] in engine.disconnected(id: previous) }
         }
+        if !checking, !audioTest, !state.running, startup.deviceArrived(next) {
+            refreshAudio()
+            switchCamera(next)
+        }
     }
 
-    func start() {
-        guard !audioTest, !waiting, !checking else { return }
+    func start(manual: Bool = false, permissionRestored: Bool = false) {
+        guard active, !state.running, !audioTest, !checking, !waiting,
+              startup.begin(selection: selection, manual: manual, permissionRestored: permissionRestored)
+        else { return }
         refreshAudio()
-        let requestedID = selection
         checkResult = nil
-        waiting = true
+        denied = false
         AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
             DispatchQueue.main.async {
-                guard let self, self.active else { return }
-                self.waiting = false
+                guard let self, self.active, case .authorizing = self.startup else { return }
                 self.denied = !granted
-                guard granted else { return }
-                self.refresh()
-                guard !self.selection.isEmpty,
-                      requestedID.isEmpty || self.selection == requestedID else { return }
-                self.switchCamera(self.selection)
+                if granted { self.refresh() }
+                if self.startup.authorized(granted, current: self.selection) {
+                    self.switchCamera(self.selection)
+                }
             }
         }
     }
 
+    func checkPermissionOnReturn() {
+        guard startup == .denied, AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
+        start(permissionRestored: true)
+    }
+
     func switchCamera(_ id: String) {
-        guard let device = cameras.first(where: { $0.uniqueID == id }) else { return }
+        guard active, let device = cameras.first(where: { $0.uniqueID == id }) else {
+            startup = .idle
+            return
+        }
+        startup = .opening
         selection = id
         UserDefaults.standard.set(id, forKey: "camera")
-        engine.queue.async { self.engine.start(camera: device) }
+        engine.queue.async { [engine, weak self] in
+            engine.start(camera: device)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.active, self.startup == .opening else { return }
+                self.startup = .idle
+            }
+        }
     }
 
     func stop() {
+        startup = .idle
         engine.queue.async { self.engine.stop() }
     }
 
@@ -355,10 +383,17 @@ struct CameraWindow: View {
 
     private var moreMenu: some View {
         Menu {
-            Picker("麦克风", selection: $model.micID) {
+            if state.running || model.startup == .awaitingDevice {
+                Button("暂停采集") { model.stop() }.disabled(model.waiting)
+            } else {
+                Button("恢复采集") { model.start(manual: true) }
+                    .disabled(model.waiting || model.checking || model.audioTest)
+            }
+            Divider()
+            Picker("麦克风", selection: Binding(get: { model.micID }, set: model.selectMicrophone)) {
                 if model.microphones.isEmpty { Text("未发现麦克风").tag("") }
                 ForEach(model.microphones) { mic in Text(mic.name).tag(mic.id) }
-            }.pickerStyle(.menu).disabled(model.audioBusy)
+            }.pickerStyle(.menu).disabled(model.audioTest || model.waiting || model.checking)
             Toggle("本机播放音效", isOn: $model.localSound)
             Button("刷新设备") {
                 model.refresh()
@@ -382,7 +417,7 @@ struct CameraWindow: View {
             Image(systemName: "ellipsis.circle").font(.title3)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("更多").help("麦克风、本机音效和会前检测")
+        .accessibilityLabel("更多").help("暂停或恢复采集、麦克风、本机音效和会前检测")
     }
 
     var body: some View {
@@ -402,11 +437,6 @@ struct CameraWindow: View {
                     Button("停止检测") { model.stopAudio() }
                 } else if model.checking {
                     Button(model.waiting ? "等待授权…" : "停止检测") { model.stopCheck() }.disabled(model.waiting)
-                } else if state.running {
-                    Button("关闭摄像头") { model.stop() }
-                } else {
-                    Button(model.waiting ? "等待授权…" : "打开摄像头") { model.start() }
-                        .buttonStyle(.borderedProminent).disabled(model.waiting)
                 }
                 moreMenu
             }
@@ -417,11 +447,13 @@ struct CameraWindow: View {
                     LinearGradient(colors:[Color(white:0.14),Color(white:0.075)],
                                    startPoint:.topLeading,endPoint:.bottomTrailing)
                     VStack(spacing: 12) {
-                        if model.checking || model.audioTest { ProgressView().controlSize(.large) }
-                        else { Image(systemName:"video.slash").font(.system(size:34,weight:.light)) }
-                        Text(model.audioTest ? "音频检测中" : (model.checking ? "虚拟相机检测中" :
-                            (model.denied ? "请在系统设置中允许相机访问" : "摄像头已关闭")))
-                        if model.denied {
+                        if model.checking || model.audioTest || model.waiting {
+                            ProgressView().controlSize(.large)
+                        } else {
+                            Image(systemName:"video.slash").font(.system(size:34,weight:.light))
+                        }
+                        Text(previewStatus)
+                        if model.denied && !model.checking && !model.audioTest {
                             Button("打开相机权限设置") {
                                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
                             }
@@ -492,6 +524,10 @@ struct CameraWindow: View {
         }
         .padding(20)
         .frame(minWidth: 570, idealWidth: 680, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity)
+        .onAppear { model.start() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.checkPermissionOnReturn()
+        }
         .onDisappear { model.close() }
         .background {
             Group {
@@ -511,13 +547,24 @@ struct CameraWindow: View {
         measurement.map { String(format: "%.1f", $0) } ?? "…"
     }
 
+    private var previewStatus: String {
+        if model.audioTest { return "音频检测中" }
+        if model.checking { return "虚拟相机检测中" }
+        if model.denied { return "请在系统设置中允许相机访问" }
+        if model.startup == .awaitingDevice { return "正在等待摄像头" }
+        if model.waiting || model.startup == .initial { return "正在启动摄像头…" }
+        if state.message != nil { return "摄像头不可用" }
+        return "采集已暂停"
+    }
+
     private var hint: String {
-        if model.denied { return "允许相机访问后，再点击「打开摄像头」。" }
+        if model.denied { return "允许相机访问后，返回 VanishCam。" }
         if !state.running {
-            if model.cameras.isEmpty { return "正在等待摄像头，连接后列表会自动更新。" }
-            return model.mixAvailable ?
-                "打开摄像头后，人声会送到 BlackHole 2ch。关闭「发送音效」仍会保留人声。" :
-                "打开摄像头，采集空背景后自动连接 OBS。"
+            if model.startup == .awaitingDevice { return "连接摄像头后会自动开始预览。" }
+            if model.waiting || model.startup == .initial {
+                return model.mixAvailable ? "预览开始后，麦克风声音会送到 BlackHole 2ch。" : "摄像头就绪后可采集背景。"
+            }
+            return "在右上角「更多」中选择「恢复采集」。"
         }
         if let seconds = state.countdown { return "请离开画面，\(seconds) 秒后采集背景。" }
         if !state.ready { return "固定机位，点击「采集背景」后离开画面 5 秒。" }
