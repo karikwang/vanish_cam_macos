@@ -66,7 +66,22 @@ struct VoiceMixer {
     private var cursor = 0
     var gain: Float = 0.8
 
-    mutating func trigger(_ samples: [Float]) { clip = samples; cursor = 0 }
+    private(set) var effectsEnabled = true
+
+    // Keep the microphone FIFO and device clocks intact across a toggle.
+    mutating func setEffectsEnabled(_ enabled: Bool) {
+        effectsEnabled = enabled
+        if !enabled {
+            clip = []
+            cursor = 0
+        }
+    }
+
+    mutating func trigger(_ samples: [Float]) {
+        guard effectsEnabled else { return }
+        clip = samples
+        cursor = 0
+    }
 
     mutating func push(_ samples: UnsafeBufferPointer<Float>) {
         for sample in samples {
@@ -129,9 +144,9 @@ struct LoopbackCheck {
         return sqrt(sum/Float(max(1,data.count)))
     }
 
-    func match(_ start: Int, _ stop: Int) -> Bool {
+    func match(_ start: Int, _ stop: Int, minimum: Float = 0.002) -> Bool {
         let end = min(stop,sent.count)
-        guard end-start >= 45, (sent[start..<end].max() ?? 0) > 0.002 else { return false }
+        guard end-start >= 45, (sent[start..<end].max() ?? 0) > minimum else { return false }
         for offset in -50...50 where start+offset >= 0 && end+offset <= received.count {
             var xy: Double = 0, xx: Double = 0, yy: Double = 0, sx: Double = 0, sy: Double = 0
             for i in start..<end {
@@ -140,9 +155,21 @@ struct LoopbackCheck {
             }
             let n = Double(end-start)
             let denom = sqrt(max(0,(xx-sx*sx/n)*(yy-sy*sy/n)))
-            if denom > 0.00001 && (xy-sx*sy/n)/denom > 0.70 { return true }
+            if denom > 1e-10 && (xy-sx*sy/n)/denom > 0.70 { return true }
         }
         return false
+    }
+
+    var voiceReport: String {
+        guard micBlocks > 50, sent.count > 100, received.count > 100 else {
+            return "人声检测未完成，请检查麦克风和 BlackHole 2ch。"
+        }
+        let end = min(sent.count, received.count) - 50
+        guard peak > 0.0001 else { return "麦克风电平过低，请在检测时说句话。" }
+        guard cues.isEmpty, match(30, end, minimum: 0.0001) else {
+            return "麦克风有信号，但未确认 BlackHole 回读。请在检测时说句话。"
+        }
+        return "人声回读通过 · BlackHole 2ch 收到麦克风信号，未加入音效。"
     }
 
     var report: String {
@@ -150,7 +177,7 @@ struct LoopbackCheck {
         let voice = peak > 0.0001 ? "有信号" : "电平过低，请说话重试"
         let first = match(cues[0],cues[0]+110) ? "通过" : "未确认"
         let second = match(cues[1],cues[1]+210) ? "通过" : "未确认"
-        return "麦克风\(voice) · 瞬移回读\(first) · 替身术回读\(second)。检测结束，混音已关闭。"
+        return "麦克风\(voice) · 瞬移回读\(first) · 替身术回读\(second)。检测已结束。"
     }
 }
 
@@ -211,7 +238,7 @@ final class MeetingAudio {
         },"连接 "+device.name)
         var actual: Unmanaged<CFString>?, bytes = size
         try requireAudio(AudioQueueGetProperty(q,kAudioQueueProperty_CurrentDevice,&actual,&bytes),"确认音频设备")
-        guard actual?.takeRetainedValue() as String? == device.id else { throw AudioFailure("音频设备不匹配，已停止混音。") }
+        guard actual?.takeRetainedValue() as String? == device.id else { throw AudioFailure("音频设备不匹配，已停止发送音频。") }
         let capacity = UInt32(VoiceMixer.block)*channels*4
         for _ in 0..<4 {
             var b: AudioQueueBufferRef?
@@ -226,7 +253,7 @@ final class MeetingAudio {
     }
 
     private func recycle(_ q: AudioQueueRef, _ b: AudioQueueBufferRef) {
-        if AudioQueueEnqueueBuffer(q,b,0,nil) != noErr { finish("音频设备已停止，混音已关闭。") }
+        if AudioQueueEnqueueBuffer(q,b,0,nil) != noErr { finish("音频设备已停止，已停止发送音频。") }
     }
 
     private func finish(_ message: String) {
@@ -237,9 +264,13 @@ final class MeetingAudio {
         DispatchQueue.main.async { callback?(message) }
     }
 
+    func setEffectsEnabled(_ enabled: Bool) {
+        io.async { self.mixer.setEffectsEnabled(enabled) }
+    }
+
     func play(_ effect: Effect) {
         io.async {
-            guard self.running, let clip = self.clips[effect] else { return }
+            guard self.running, self.mixer.effectsEnabled, let clip = self.clips[effect] else { return }
             if self.checking { self.check.cues.append(self.check.sent.count) }
             self.mixer.trigger(clip)
         }
@@ -284,16 +315,19 @@ final class MeetingAudio {
                         guard let self, self.running else { return }
                         let now = ProcessInfo.processInfo.systemUptime
                         if now-min(self.lastInput,self.lastOutput) > 2 || SoundDevice.cableIsDefault(cable.id) {
-                            self.finish("音频设备已变化，混音已停止。请检查麦克风和扬声器。")
+                            self.finish("音频设备已变化，已停止发送音频。请检查麦克风和扬声器。")
                         }
                     }
                     self.timer = timer
                     timer.resume()
                     if test {
-                        self.io.asyncAfter(deadline:.now()+0.65) { self.play(.teleport) }
-                        self.io.asyncAfter(deadline:.now()+2.1) { self.play(.smoke) }
+                        let withEffects = self.mixer.effectsEnabled
+                        if withEffects {
+                            self.io.asyncAfter(deadline:.now()+0.65) { self.play(.teleport) }
+                            self.io.asyncAfter(deadline:.now()+2.1) { self.play(.smoke) }
+                        }
                         self.io.asyncAfter(deadline:.now()+5) {
-                            if self.running { self.finish(self.check.report) }
+                            if self.running { self.finish(withEffects ? self.check.report : self.check.voiceReport) }
                         }
                     }
                     DispatchQueue.main.async { ready() }

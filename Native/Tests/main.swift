@@ -410,6 +410,27 @@ func testMeetingMix() {
         return stride(from:0,to:out.count,by:2).map { out[$0] }
     }
     mixer.gain = 0.5
+    // Turning effects off must preserve every pending microphone sample.
+    feed([0.125,0.25,-0.25,0.375,-0.125,0.5])
+    mixer.trigger([0.5,0.5,0.5,0.5])
+    precondition(render(1) == [0.375])
+    mixer.setEffectsEnabled(false)
+    precondition(render(1) == [0.25])
+    mixer.trigger([1,1,1,1])
+    precondition(render(2) == [-0.25,0.375])
+    mixer.setEffectsEnabled(true)
+    precondition(render(1) == [-0.125])
+    mixer.trigger([-0.5])
+    precondition(render(1) == [0.25] && mixer.count == 0 && mixer.gain == 0.5)
+    for i in 0..<1000 {
+        let enabled = i%2 == 0
+        feed([0.125,-0.125])
+        mixer.setEffectsEnabled(enabled)
+        mixer.trigger([0.5,0.5,0.5])
+        precondition(render(2) == (enabled ? [0.375,0.125] : [0.125,-0.125]))
+    }
+    mixer.setEffectsEnabled(true)
+    print("PASS: voice survives 1000 effect switches, interrupted clips never resume, gain preserved")
     feed([0.25,0.25,-0.25,0.99,-0.99])
     mixer.trigger([0.5,-0.5,0.25,0.7,-0.7])
     precondition(render(5) == [0.5,0,-0.125,1,-1])
@@ -444,6 +465,11 @@ func testMeetingMix() {
     precondition(!check.match(60,170))
     check.received = Array(repeating:0,count:9)+check.sent
     precondition(check.match(60,170) && check.match(210,420))
+    check.micBlocks = 500
+    check.peak = 0.3
+    precondition(check.voiceReport.contains("人声回读通过"))
+    check.received = [Float](repeating:0,count:500)
+    precondition(!check.voiceReport.contains("人声回读通过"))
     let cable = SoundDevice(id:"test",name:"BlackHole 2ch",transport:kAudioDeviceTransportTypeVirtual,input:true,output:true)
     precondition(cable.isCable && !cable.isMic)
     print("PASS: mix, gain, clipping, restart, silence, FIFO limits, 60000 simulated blocks, 1200 triggers, correlation and feedback guard")

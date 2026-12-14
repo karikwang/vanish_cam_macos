@@ -7,7 +7,7 @@ struct VanishCam: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     var body: some Scene {
-        Window("VanishCam · 2.7", id: "camera") {
+        Window("VanishCam · 2.8", id: "camera") {
             CameraWindow()
         }
         .defaultSize(width: 680,height: 586)
@@ -40,15 +40,20 @@ final class CameraModel: ObservableObject {
     @Published var microphones = [SoundDevice]()
     @Published var micID = ""
     @Published var hasCable = false
-    @Published var mixWanted = true
+    @Published private(set) var mixWanted = true
     var mixAvailable: Bool { hasCable && !micID.isEmpty }
+    var sendingEffects: Bool { mixWanted && effectGain > 0 }
 
     func setMix(_ enabled: Bool) {
+        guard !audioTest else { return }
         mixWanted = enabled
-        audioNote = nil
-        guard state.running else { return }
-        if enabled { startAudio(test: false) }
-        else { stopAudio("混音已关闭。请在会议中切回原麦克风。") }
+        mix?.setEffectsEnabled(enabled)
+        if !audioBusy && !state.running { audioNote = nil }
+    }
+
+    private func startVoice() {
+        if mixAvailable { startAudio(test: false) }
+        else { audioNote = "未发送人声，请检查麦克风和 BlackHole 2ch，然后在「更多」中刷新设备。" }
     }
 
     @Published var audioBusy = false
@@ -73,12 +78,12 @@ final class CameraModel: ObservableObject {
     }
 
     func startAudio(test: Bool) {
-        guard active, !audioBusy, hasCable, !micID.isEmpty,
+        guard active, !audioBusy, mixAvailable,
               test ? (!state.running && !waiting && !checking) : state.running else { return }
         checkResult = nil
         let channel = MeetingAudio()
         let source = micID
-        let micName = microphones.first(where: { $0.id == source })?.name ?? "麦克风"
+        channel.setEffectsEnabled(mixWanted)
         mix = channel
         audioTest = test
         audioBusy = true
@@ -87,7 +92,6 @@ final class CameraModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self, let channel, self.mix === channel, self.active else { return }
                 guard allowed else {
-                    if !test { self.mixWanted = false }
                     self.stopAudio("请在「系统设置 → 隐私与安全性 → 麦克风」中允许 VanishCam 访问。")
                     return
                 }
@@ -95,11 +99,11 @@ final class CameraModel: ObservableObject {
                 channel.start(micID:source, test:test, gain:self.effectGain, ready:{ [weak self, weak channel] in
                     guard let self, let channel, self.mix === channel else { return }
                     self.audioLive = !test
-                    self.audioNote = test ? "请说一句话。两段音效正送入 BlackHole，5 秒后自动停止。" :
-                        micName + " → BlackHole 2ch · 请在会议中选择 BlackHole 2ch 作为麦克风。"
+                    self.audioNote = test ? (self.mixWanted ?
+                        "请说一句话，正在检测麦克风和两段音效。" :
+                        "请说一句话，正在检测人声，不发送音效。") : nil
                 }, ended:{ [weak self, weak channel] message in
                     guard let self, let channel, self.mix === channel else { return }
-                    if !test { self.mixWanted = false }
                     self.stopAudio(message)
                 })
             }
@@ -215,13 +219,10 @@ final class CameraModel: ObservableObject {
                 self.notify(status.hidden ? "正在隐身" : "正在现身")
             }
             if self.state.running && !status.running && self.audioBusy {
-                self.stopAudio("摄像头已关闭，混音已停止。请在会议中切回原麦克风。")
+                self.stopAudio("摄像头已关闭，已停止向 BlackHole 发送音频。")
             }
             self.state = status
-            if runningChanged && status.running && self.mixWanted {
-                if self.mixAvailable { self.startAudio(test: false) }
-                else { self.audioNote = "会议混音未启动，请检查麦克风和 BlackHole 2ch。" }
-            }
+            if runningChanged && status.running { self.startVoice() }
         }
         shortcuts.action = { [weak self] key in
             guard let self, self.state.running else { return }
@@ -239,7 +240,7 @@ final class CameraModel: ObservableObject {
             guard mode == .smoke || mode == .teleport else { return }
             DispatchQueue.main.async {
                 guard let self else { return }
-                if self.audioLive { self.mix?.play(mode) }
+                if self.audioLive && self.sendingEffects { self.mix?.play(mode) }
                 guard self.localSound else { return }
                 let player = self.sounds[mode]
                 player?.currentTime = 0
@@ -343,9 +344,9 @@ struct CameraWindow: View {
 
     private var state: CameraState { model.state }
     private var mixHint: String {
-        guard model.hasCable else { return "会议混音需要 BlackHole 2ch，安装后在「更多」中刷新设备。" }
+        guard model.hasCable else { return "发送音效需要 BlackHole 2ch，安装后在「更多」中刷新设备。" }
         guard let mic = model.microphones.first(where: { $0.id == model.micID }) else { return "未发现麦克风。" }
-        return "将「" + mic.name + "」和音效送入 BlackHole 2ch。可在「更多」中选择麦克风。"
+        return "关闭后，对方仍能听到你通过「" + mic.name + "」说话，本机播放不受影响。"
     }
 
     private var canCheck: Bool {
@@ -362,15 +363,16 @@ struct CameraWindow: View {
             Button("刷新设备") {
                 model.refresh()
                 model.refreshAudio()
+                if state.running && model.mixAvailable { model.startAudio(test: false) }
             }.disabled(model.waiting || model.checking || model.audioBusy)
             Divider()
             Button("检测 OBS 输出 · 5 秒") { model.checkOutput(cardOnly: false) }
                 .disabled(!canCheck)
             Button("发送 OBS 测试图 · 90 秒") { model.checkOutput(cardOnly: true) }
                 .disabled(!canCheck)
-            Button("检测混音 · 5 秒") { model.startAudio(test: true) }
-                .disabled(!canCheck || !model.hasCable || model.micID.isEmpty)
-                .help("会前使用。向 BlackHole 2ch 发送麦克风和两段音效，读回电平，不保存录音。")
+            Button(model.mixWanted ? "检测人声和音效 · 5 秒" : "检测人声 · 5 秒") { model.startAudio(test: true) }
+                .disabled(!canCheck || !model.mixAvailable)
+                .help("会前使用。按「发送音效」的设置检测人声或人声和音效，检查 BlackHole 回读电平，不保存录音。")
             #if !PREVIEW_BUILD
             Divider()
             Button("启用扩展") { installer.request(activate: true) }.disabled(installer.busy)
@@ -417,7 +419,7 @@ struct CameraWindow: View {
                     VStack(spacing: 12) {
                         if model.checking || model.audioTest { ProgressView().controlSize(.large) }
                         else { Image(systemName:"video.slash").font(.system(size:34,weight:.light)) }
-                        Text(model.audioTest ? "混音检测中" : (model.checking ? "虚拟相机检测中" :
+                        Text(model.audioTest ? "音频检测中" : (model.checking ? "虚拟相机检测中" :
                             (model.denied ? "请在系统设置中允许相机访问" : "摄像头已关闭")))
                         if model.denied {
                             Button("打开相机权限设置") {
@@ -450,16 +452,17 @@ struct CameraWindow: View {
                 Button(state.ready ? "重新采集背景" : "采集背景 · 5 秒") { model.calibrate() }
                     .disabled(!state.running || state.countdown != nil)
                 Spacer()
-                if model.audioLive {
-                    Text("音效").foregroundStyle(.secondary)
+                if model.audioLive && model.mixWanted {
+                    Text("音量").foregroundStyle(.secondary)
                     Slider(value: $model.effectGain, in: 0...1)
                         .frame(width: 86).accessibilityLabel("会议音效音量")
                 }
-                Toggle("会议混音", isOn: Binding(get: {
-                    state.running ? model.audioBusy && !model.audioTest : model.mixWanted && model.mixAvailable
+                Toggle("发送音效", isOn: Binding(get: {
+                    model.mixWanted && model.mixAvailable && (!state.running || model.audioBusy)
                 }, set: model.setMix))
                 .toggleStyle(.switch)
-                .disabled(!model.mixAvailable || model.audioTest || model.checking || model.waiting)
+                .disabled(!model.mixAvailable || model.audioTest ||
+                          model.checking || model.waiting || (state.running && !model.audioBusy))
                 .help(mixHint)
             }
             VStack(alignment: .leading, spacing: 5) {
@@ -476,7 +479,9 @@ struct CameraWindow: View {
                 .help(state.gestures ? "手势识别每秒 " + number(state.rates?.gesture) + " 次，⌘⇧T 开关手势，⌘⇧C 切换相机。" : "")
                 if let issue = state.outputIssue { Text("仅本机预览，每 5 秒重试 · " + issue).foregroundStyle(.orange) }
                 if model.keyError { Text("全局快捷键被占用，可在窗口内用 T 和 C。").foregroundStyle(.orange) }
-                if let note = model.audioNote { Text(note) }
+                if model.audioLive {
+                    Text(model.sendingEffects ? "BlackHole 2ch · 人声和音效" : "BlackHole 2ch · 仅人声")
+                } else if let note = model.audioNote { Text(note) }
                 #if !PREVIEW_BUILD
                 if let note = installer.note { Text(note) }
                 #endif
@@ -510,8 +515,8 @@ struct CameraWindow: View {
         if model.denied { return "允许相机访问后，再点击「打开摄像头」。" }
         if !state.running {
             if model.cameras.isEmpty { return "正在等待摄像头，连接后列表会自动更新。" }
-            return model.mixWanted && model.mixAvailable ?
-                "打开摄像头时同时开启麦克风，采集背景后自动连接 OBS。" :
+            return model.mixAvailable ?
+                "打开摄像头后，人声会送到 BlackHole 2ch。关闭「发送音效」仍会保留人声。" :
                 "打开摄像头，采集空背景后自动连接 OBS。"
         }
         if let seconds = state.countdown { return "请离开画面，\(seconds) 秒后采集背景。" }

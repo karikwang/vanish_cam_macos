@@ -8,7 +8,7 @@
 
 VanishCam 会先拍下一张你不在镜头里的空背景。等你坐回去，把食指和中指并拢抵住额头，保持 1 秒，你就会从画面里消失。放下手，再做一次同样的动作，就能回来。
 
-[下载 VanishCam Beta 2.7](https://github.com/karikwang/vanish_cam_macos/raw/refs/heads/main/release/VanishCam-Beta-2.7.zip) · [Swift 源码](./Native/)
+[下载 VanishCam Beta 2.8](https://github.com/karikwang/vanish_cam_macos/raw/refs/heads/main/release/VanishCam-Beta-2.8.zip) · [Swift 源码](./Native/)
 
 这个版本适用于搭载 Apple 芯片、运行 macOS 13 或更高版本的 Mac。解压后就能找到 App，不需要安装 Python。测试版使用临时签名，未经 Apple 公证。如果系统拦截了下载的 App，也可以[从源码编译](./Native/README.md)。
 
@@ -16,8 +16,8 @@ VanishCam 会先拍下一张你不在镜头里的空背景。等你坐回去，�
 
 ### 一、采集背景
 
-1. 解压后打开 `VanishCam Beta 2.7.app`，选好摄像头。装了 BlackHole 2ch 的话，「会议混音」默认开启。如果不想用麦克风，在打开摄像头之前关掉它。
-2. 点击「打开摄像头」，按提示允许相机访问。开启混音时还会请求麦克风权限，把人声和音效送到 BlackHole 2ch。
+1. 解压后打开 `VanishCam Beta 2.8.app`，选好摄像头。如果想用耳机麦克风，可以先在右上角「更多」里选好。默认优先用 Mac 内置麦克风。
+2. 点击「打开摄像头」，按提示允许相机访问。如果装了 BlackHole 2ch，还会请求麦克风权限。允许后，打开摄像头就会把人声送到 BlackHole。
 3. 固定好机位，点击「采集背景」，在 5 秒倒计时结束前离开画面。倒计时期间只有你能看到预览。采集完成后，VanishCam 会自动开启手势识别，并把画面送到 OBS Virtual Camera。
 4. 坐回来，按一下空格，看看画面里是不是只剩下了空椅子。再按一下空格就能回来。
 
@@ -46,11 +46,11 @@ VanishCam 会先拍下一张你不在镜头里的空背景。等你坐回去，�
 
 瞬间移动和替身术都有音效。想让对方也听到，需要安装 [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole)。
 
-1. 在 VanishCam 右上角的「更多」里选好麦克风，默认优先用 Mac 内置麦克风。刚装完 BlackHole 的话，可以点一下「刷新设备」。
-2. 保持「会议混音」开启，打开摄像头。在会议软件里把麦克风选成 `BlackHole 2ch`，扬声器选耳机。Mac 的声音输出也留在耳机上，避免把会议里的声音再传回去。
-3. 先确认对方能听到你说话，再试一次瞬间移动。混音旁边的滑块只调发给会议的音效，拉到最左边就只剩人声。自己不想听的话，关掉「更多」里的「本机播放音效」。
+1. 在会议软件里把麦克风选成 `BlackHole 2ch`，扬声器选耳机。Mac 的声音输出也留在耳机上，避免把会议里的声音传回去。
+2. 打开摄像头，先确认对方能听到你说话，再试一次瞬间移动。「发送音效」默认开启，旁边的滑块只调音效的大小。
+3. 想让对方只听到你说话，关掉「发送音效」就行，会议软件的麦克风一直选 `BlackHole 2ch`。自己也不想听的话，再关掉「更多」里的「本机播放音效」。
 
-关掉混音或摄像头后，BlackHole 也收不到你的人声了。如果还要继续说话，记得在会议软件里切回原来的麦克风。
+如果想静音，请在会议软件里关麦。关闭 VanishCam 的摄像头或退出应用后，才会停止向 BlackHole 发送声音。
 
 ## 快捷键
 
@@ -68,10 +68,10 @@ VanishCam 在前台时，按空格切换隐身和现身，也可以分别按 `V`
 | 换了摄像头，会议画面不动了 | 按 `W` 重新采集背景，完成后自动恢复输出。 |
 | 想确认会议软件能不能收到画面 | 关闭 VanishCam 的实体摄像头，在「更多」里点「发送 OBS 测试图 · 90 秒」。在会议预览里看到变化的彩条和方块，就说明画面传过去了。 |
 
-入会前还可以关掉摄像头，到「更多」里分别运行 5 秒的 OBS 输出检测和混音检测。混音检测会把麦克风和两段音效送入 BlackHole，再读回来做比对，不保存录音。正在监听 BlackHole 的应用也能收到，记得先结束通话和录制。
+入会前可以关掉摄像头，到「更多」里做 5 秒检测。开启「发送音效」时选「检测人声和音效」，关闭时选「检测人声」。说句话，看看 BlackHole 有没有收到。检测不保存录音，正在监听 BlackHole 的应用也能收到声音，请先结束通话和录制。
 
 ## 旧版和源码
 
-Beta 2.7 用 Swift 编写，源码、测试和编译说明都在 [Native](./Native/) 目录。仓库根目录里的 `VanishCam.app` 是早期的 Python 版。需要继续使用旧版的，可以参考[原来的使用说明](https://github.com/karikwang/vanish_cam_macos/blob/376d71ede953301c8c47e007514d548d60789f28/README.md)。
+Beta 2.8 用 Swift 编写，源码、测试和编译说明都在 [Native](./Native/) 目录。仓库根目录里的 `VanishCam.app` 是早期的 Python 版。需要继续使用旧版的，可以参考[原来的使用说明](https://github.com/karikwang/vanish_cam_macos/blob/376d71ede953301c8c47e007514d548d60789f28/README.md)。
 
 项目最初的创意和基础实现来自 Nico Auriemma 的 [vanish_webcam](https://github.com/Nicovic17/vanish_webcam)。代码许可见 [LICENSE](./LICENSE)。音效和相关动漫作品的权利归各自权利人所有。
